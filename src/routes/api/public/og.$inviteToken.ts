@@ -8,10 +8,10 @@ export const Route = createFileRoute("/api/public/og/$inviteToken")({
         return proxyOgImage(request, params.inviteToken, {
           supabaseUrl: process.env["SUPABASE_URL"],
           secret: process.env["OG_RENDER_SECRET"],
-          cache: (
-            globalThis.caches as
-              (CacheStorage & { default?: Cache }) | undefined
-          )?.default,
+          reserve: async () => {
+            const { reserve } = await import("@/lib/limits.server");
+            await reserve(request, "image");
+          },
         });
       },
     },

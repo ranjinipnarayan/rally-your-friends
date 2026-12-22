@@ -25,14 +25,14 @@ it("restores previously archived plans to their lifecycle sections without delet
   }));
   const query = {
     select: vi.fn().mockReturnThis(),
-    eq: vi.fn().mockReturnThis(),
     order: vi.fn().mockReturnThis(),
-    range: vi.fn().mockResolvedValue({ data: rows, error: null }),
+    data: rows,
+    error: null,
   };
-  db.rpc.mockResolvedValue({ error: null });
+  db.rpc.mockReturnValue(query);
   db.from.mockReturnValue(query);
   const { rallies } = await listPlans("owner");
-  expect(query.eq).toHaveBeenCalledWith("user_id", "owner");
+  expect(query.select.mock.calls[0]?.[0]).not.toContain("creator_token");
   expect(
     rallies.map(({ id, section, archivedAt }) => ({ id, section, archivedAt })),
   ).toEqual([
@@ -43,7 +43,7 @@ it("restores previously archived plans to their lifecycle sections without delet
     { id: "cancelled", section: "past", archivedAt: null },
     { id: "completed", section: "past", archivedAt: null },
   ]);
-  expect(db.rpc).toHaveBeenCalledExactlyOnceWith("refresh_rallies", {
-    p_user_id: "owner",
+  expect(db.rpc).toHaveBeenCalledExactlyOnceWith("rally_page", {
+    p_owner: "owner",
   });
 });

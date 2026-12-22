@@ -23,14 +23,14 @@ export function PlaceInput({
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [open, setOpen] = useState(false);
   const picked = useRef(false);
-  const typed = useRef(false);
+  const [enabled, setEnabled] = useState(false);
 
   useEffect(() => {
     if (picked.current) {
       picked.current = false;
       return;
     }
-    if (!typed.current) return;
+    if (!enabled) return;
     const q = value.trim();
     if (q.length < 3) {
       setSuggestions([]);
@@ -54,10 +54,22 @@ export function PlaceInput({
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value]);
+  }, [value, enabled]);
 
   return (
     <div className="relative">
+      <label className="mb-2 flex items-start gap-2 text-xs text-muted-foreground">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) => {
+            setEnabled(e.target.checked);
+            setSuggestions([]);
+            setOpen(false);
+          }}
+        />
+        Use Google Places suggestions. Sends this location and edits to Google.
+      </label>
       <input
         id={id}
         aria-label={ariaLabel}
@@ -65,16 +77,15 @@ export function PlaceInput({
         value={value}
         autoComplete="off"
         onChange={(e) => {
-          typed.current = true;
           onChange(e.target.value);
           setOpen(true);
         }}
 
         onBlur={() => setTimeout(() => setOpen(false), 150)}
-        placeholder={placeholder}
+        placeholder={enabled ? placeholder : "Enter a place or address"}
         className="w-full border border-border px-3 py-2 text-base"
       />
-      {open && suggestions.length > 0 && (
+      {enabled && open && suggestions.length > 0 && (
         <ul className="absolute z-10 mt-1 w-full border border-border bg-background">
           {suggestions.map((s, i) => (
             <li key={`${s.label}-${i}`}>

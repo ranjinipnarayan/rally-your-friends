@@ -182,16 +182,20 @@ Draft creation is no longer supported. Existing drafts can still be managed or d
 
 ### GET /rallies
 
-Returns every owned Rally across web, app, and extension, newest first. There is
-no pagination or filtering parameter in v1.
+Returns up to 100 owned Rallies per page, newest first. Start with
+`GET /rallies?cursor=` and pass each non-null `nextCursor` UUID as the next
+`cursor`. Restart if a cursor record disappears. Never remove cached
+account records until all pages have been fetched successfully. Older
+clients requesting an unpaged list receive 409 if it cannot fit in one page.
+
 Deleted Rallies are absent from all sections, including Past.
 
 ```json
 {
+  "nextCursor": null,
   "rallies": [
     {
       "id": "11111111-1111-4111-8111-111111111111",
-      "creatorToken": "qrstuvwx23456789qrstuvwx23456789",
       "inviteToken": "abcdefgh23456789abcdefgh23456789",
       "publicUrl": "https://rally-your-friends.com/r/abcdefgh23456789abcdefgh23456789",
       "activity": "Dinner",
@@ -222,6 +226,10 @@ refresh while the screen is visible can update response totals/decision flags;
 do not run background keep-alive traffic or maintain a separate local lifecycle.
 
 ### GET /rallies/:id
+
+Returns up to 500 responses per page ordered by response UUID. Pass
+`?cursor=<nextCursor>` to read additional historical replies. New submissions
+are capped at 500 per Rally. Existing participants can still edit their replies.
 
 The ID must be a UUID authorized by the account owner or its guest creator token. This example shows
 the result after explicit confirmation of a poll:
@@ -266,7 +274,7 @@ the result after explicit confirmation of a poll:
     }
   ],
   "inviteToken": "abcdefgh23456789abcdefgh23456789",
-  "creatorToken": "qrstuvwx23456789qrstuvwx23456789"
+  "nextCursor": null
 }
 ```
 
@@ -342,10 +350,10 @@ and refresh the organizer list. Confirm the irreversible deletion with the user
 before sending this request.
 
 Deletion removes the Rally, candidates, replies, votes, and suggestions in one
-transaction. Only the two link identifiers and deletion time are retained so
-attendee and private management URLs show **“This Rally was deleted”**. Deleted
-links accept no responses. Cached share images can remain for up to five minutes.
-This is separate from Cancel (shows a cancelled plan) and Archive (files in Past).
+transaction. Only digests of the two old identifiers and deletion time remain.
+The attendee page can report a deletion for 30 days. Management links grant
+no further access. Rally no longer caches preview images. Other apps can
+retain images already downloaded.
 
 Missing, already-deleted, and other-account IDs return `404`; no account details
 are disclosed. An unauthenticated request returns `401`. After an ambiguous
@@ -360,11 +368,11 @@ atomic and repeatable for the same account; a rally saved to another account
 returns `409 conflict`. Missing credentials return `401`, and unknown or
 mismatched creator tokens return `404`. Claimed rallies appear in GET `/rallies`.
 
-Anonymous creation is limited to 10 attempts per IP per hour in each worker,
-returning `429 rate_limited`. This bounded in-memory guard is best-effort:
-worker restarts reset it and separate workers do not share counters. It uses
-Cloudflare's trusted `CF-Connecting-IP`; requests without that header share a
-fallback bucket. No paid services are required.
+Counters persist in Postgres across workers and reset at UTC hour boundaries.
+Creation allows 10 guest attempts per IP or 30 per account. Web replies allow
+60 attempts per IP. The shared read allowance is 600 per account or IP.
+Exhausted API buckets return 429 and unavailable quota storage returns 503.
+No paid services are required.
 
 ## Lifecycle and recommended action
 
@@ -420,7 +428,8 @@ logic and show the message; do not parse message wording.
 | 401  | `unauthorized`                    | Missing, invalid, or expired user session                                |
 | 404  | `not_found`                       | Unknown endpoint or Rally absent from this account                       |
 | 405  | `method_not_allowed`              | Unsupported method; see `Allow` header                                   |
-| 429  | `rate_limited`                    | Anonymous creation limit reached; wait before retrying                   |
+| 409  | `pagination_required`             | Request the first account page with an empty cursor.                     |
+| 429  | `rate_limited`                    | Request limit reached. Wait before retrying                   |
 | 409  | `invalid_state`, `conflict`       | Backend plan/lifecycle validation failed; refresh and correct the action |
 | 413  | `payload_too_large`               | Body exceeds 16 KiB                                                      |
 | 415  | `unsupported_media_type`          | Body is not `application/json`                                           |

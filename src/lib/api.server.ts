@@ -12,28 +12,7 @@ import {
 } from "./rally.server";
 
 const MAX_BODY_BYTES = 16_384;
-// Bounded, per-worker protection; CF-Connecting-IP is supplied by Cloudflare.
-const guestAttempts = new Map<string, { count: number; expires: number }>();
-function limitGuestCreation(request: Request) {
-  const now = Date.now();
-  for (const [key, value] of guestAttempts) {
-    if (value.expires <= now) guestAttempts.delete(key);
-  }
-  const key = request.headers.get("cf-connecting-ip") ?? "unknown";
-  const bucket = guestAttempts.get(key);
-  if ((bucket?.count ?? 0) >= 10 || (!bucket && guestAttempts.size >= 10_000)) {
-    throw new RallyError(
-      "rate_limited",
-      "Please wait before creating another Rally.",
-      429,
-    );
-  }
-  guestAttempts.set(key, {
-    count: (bucket?.count ?? 0) + 1,
-    expires: bucket?.expires ?? now + 60 * 60 * 1000,
-  });
-}
-
+import { reserve } from "./limits.server";
 function json(body: unknown, status = 200, extra: Record<string, string> = {}) {
   return Response.json(body, {
     status,
@@ -124,11 +103,31 @@ export async function handleApi(request: Request): Promise<Response> {
     const required =
       !!me || !!claim || (collection && request.method === "GET");
     const user = await requestUser(request, required);
+    const next = new URL(request.url).searchParams.get("cursor");
+    const cursor = next ? z.string().uuid().parse(next) : undefined;
+    if (next !== null && (request.method !== "GET" || me))
+      throw new RallyError(
+        "invalid_request",
+        "Cursor is only for reading pages.",
+      );
     if (me) return json({ user: { id: user!.id, email: user!.email ?? null } });
     if (collection) {
-      if (request.method === "GET") return json(await listPlans(user!.id));
+      if (request.method === "GET") {
+        await reserve(request, "read", user!.id);
+        const page = cursor
+          ? await listPlans(user!.id, cursor)
+          : await listPlans(user!.id);
+        // Legacy clients reconcile missing rows as deletions. Never send a partial snapshot to them.
+        if (page.nextCursor && next === null)
+          throw new RallyError(
+            "pagination_required",
+            "Update Rally or open the website to see all plans.",
+            409,
+          );
+        return json(page);
+      }
       const input = createRallySchema.parse(await readJson(request));
-      if (!user) limitGuestCreation(request);
+      await reserve(request, user ? "account" : "guest", user?.id);
       const { id, title, publicUrl, creatorToken } = await createPlan(
         input,
         user?.id ?? null,
@@ -148,6 +147,7 @@ export async function handleApi(request: Request): Promise<Response> {
         "A session or creator token is required.",
         401,
       );
+    await reserve(request, "read", user?.id);
     if (claim) {
       if (!creatorToken)
         throw new RallyError(
@@ -172,7 +172,9 @@ export async function handleApi(request: Request): Promise<Response> {
       const patch = updateRallySchema.parse(await readJson(request));
       await managePlan(user?.id ?? null, lookup, patch);
     }
-    const view = await organizerView(user?.id ?? null, lookup);
+    const view = cursor
+      ? await organizerView(user?.id ?? null, lookup, cursor)
+      : await organizerView(user?.id ?? null, lookup);
     if (!view.rally)
       throw new RallyError(
         "not_found",

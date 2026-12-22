@@ -11,6 +11,8 @@ export const suggestPlaces = createServerFn({ method: "POST" })
     return lookupPlaces(data.query, {
       apiKey: process.env["GOOGLE_MAPS_API_KEY"],
       reserve: async () => {
+        const { limitWeb } = await import("./web-limits.server");
+        await limitWeb("places");
         const { supabaseAdmin } =
           await import("@/integrations/supabase/client.server");
         const { data: allowed, error } = await supabaseAdmin.rpc(
@@ -31,6 +33,8 @@ export const resolveCalendarPlace = createServerFn({ method: "POST" })
     return lookupCalendarPlace(data.query, {
       apiKey: process.env["GOOGLE_MAPS_API_KEY"],
       reserve: async () => {
+        const { limitWeb } = await import("./web-limits.server");
+        await limitWeb("places");
         const { supabaseAdmin } =
           await import("@/integrations/supabase/client.server");
         const { data: allowed, error } = await supabaseAdmin.rpc(

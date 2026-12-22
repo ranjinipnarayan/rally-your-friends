@@ -15,6 +15,7 @@ import type {
 import type { SavedRally } from "./account.functions";
 import { formatFinalMessage } from "./rally-shared";
 import { RallyError } from "./rally-error";
+import { digest } from "./limits.server";
 import { siteUrl } from "./site-url";
 
 type RallyRow = Tables<"rallies">;
@@ -104,37 +105,35 @@ async function candidatesFor(id: string) {
   return (data ?? []).map((c) => ({ id: c.id, startsAt: c.starts_at }));
 }
 
-async function responsesFor(
-  id: string,
-  responseId?: string,
-): Promise<ResponseView[]> {
+async function responsesFor(id: string, responseId?: string, cursor?: string) {
   const result: ResponseView[] = [];
-  for (let offset = 0; ; offset += 100) {
-    let query = db
-      .from("responses")
-      .select(RESPONSE_COLUMNS)
-      .eq("rally_id", id)
-      .order("created_at")
-      .order("id")
-      .range(offset, offset + 99);
-    if (responseId) query = query.eq("id", responseId);
-    const { data, error } = await query;
-    check(error);
-    for (const r of data ?? []) {
-      result.push({
-        id: r.id,
-        name: r.name,
-        consensus: r.consensus as ResponseView["consensus"],
-        note: r.note,
-        available: r.response_candidates
-          .filter((c) => c.available)
-          .map((c) => c.candidate_id),
-        suggestions: r.location_suggestions.map((s) => s.text),
-        timeSuggestions: r.time_suggestions.map((s) => s.starts_at).sort(),
-      });
-    }
-    if (!data || data.length < 100) return result;
+  let query = db
+    .from("responses")
+    .select(RESPONSE_COLUMNS)
+    .eq("rally_id", id)
+    .order("id")
+    .limit(responseId ? 1 : 501);
+  if (cursor) query = query.gt("id", cursor);
+  if (responseId) query = query.eq("id", responseId);
+  const { data, error } = await query;
+  check(error);
+  for (const r of (data ?? []).slice(0, 500)) {
+    result.push({
+      id: r.id,
+      name: r.name,
+      consensus: r.consensus as ResponseView["consensus"],
+      note: r.note,
+      available: r.response_candidates
+        .filter((c) => c.available)
+        .map((c) => c.candidate_id),
+      suggestions: r.location_suggestions.map((s) => s.text),
+      timeSuggestions: r.time_suggestions.map((s) => s.starts_at).sort(),
+    });
   }
+  return {
+    responses: result,
+    nextCursor: data && data.length > 500 ? result[499]!.id : null,
+  };
 }
 
 async function refreshed(row: RallyRow): Promise<RallyRow> {
@@ -158,6 +157,11 @@ async function byToken(
     .maybeSingle();
   check(error);
   return data;
+}
+
+export async function legacyOwner(token: string) {
+  const row = await byToken(token, "creator_token");
+  return row ? { id: row.id, user_id: row.user_id } : null;
 }
 
 function authorize(
@@ -233,7 +237,9 @@ export async function inviteView(inviteToken: string) {
 export async function myResponse(inviteToken: string, responseId: string) {
   const row = await byToken(inviteToken, "invite_token");
   if (!row || !row.published_at) return { response: null };
-  return { response: (await responsesFor(row.id, responseId))[0] ?? null };
+  return {
+    response: (await responsesFor(row.id, responseId)).responses[0] ?? null,
+  };
 }
 
 export async function respond(inviteToken: string, data: ResponseInput) {
@@ -250,6 +256,7 @@ export async function respond(inviteToken: string, data: ResponseInput) {
 export async function organizerView(
   userId: string | null,
   lookup: { id: string } | { creatorToken: string; expectedId?: string },
+  cursor?: string,
 ) {
   const result =
     "id" in lookup
@@ -275,7 +282,7 @@ export async function organizerView(
       rally: null,
       responses: [],
       inviteToken: null,
-      creatorToken: null,
+      nextCursor: null,
       deleted:
         "creatorToken" in lookup &&
         (await wasDeleted(lookup.creatorToken, "creator_token")),
@@ -291,15 +298,14 @@ export async function organizerView(
     userId,
     "creatorToken" in lookup ? lookup.creatorToken : undefined,
   );
-  const [candidates, responses] = await Promise.all([
+  const [candidates, page] = await Promise.all([
     candidatesFor(row.id),
-    responsesFor(row.id),
+    responsesFor(row.id, undefined, cursor),
   ]);
   return {
     rally: toView(row, candidates),
-    responses,
+    ...page,
     inviteToken: row.invite_token,
-    creatorToken: row.creator_token,
   };
 }
 
@@ -403,7 +409,8 @@ async function wasDeleted(
   const { data, error } = await db
     .from("deleted_rallies")
     .select("deleted_at")
-    .eq(column, token)
+    .eq(column, await digest(token))
+    .gt("deleted_at", new Date(Date.now() - 30 * 86400000).toISOString())
     .maybeSingle();
   check(error);
   return !!data;
@@ -444,47 +451,52 @@ export async function saveToAccount(
   return { saved: true };
 }
 
-export async function savedState(creatorToken: string, userId: string) {
-  const row = await byToken(creatorToken, "creator_token");
-  return { saved: row?.user_id === userId };
+export async function savedState(id: string, userId: string) {
+  const { data, error } = await db
+    .from("rallies")
+    .select("id")
+    .eq("id", id)
+    .eq("user_id", userId)
+    .maybeSingle();
+  check(error);
+  return { saved: !!data };
 }
 
-export async function listPlans(
-  userId: string,
-): Promise<{ rallies: SavedRally[] }> {
-  const { error } = await db.rpc("refresh_rallies", { p_user_id: userId });
-  check(error);
+export async function listPlans(userId: string, cursor?: string) {
   const rallies: SavedRally[] = [];
-  for (let offset = 0; ; offset += 100) {
-    const { data, error } = await db
-      .from("rallies")
-      .select("*, responses(count)")
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false })
-      .order("id")
-      .range(offset, offset + 99);
-    check(error);
-    for (const r of data ?? []) {
-      const nextAction = r.next_action as NextAction;
-      const past = r.status === "cancelled" || r.status === "completed";
-      const needsYou =
-        r.status === "draft" ||
-        ["choose_time", "choose_location", "finalize"].includes(nextAction);
-      rallies.push({
-        id: r.id,
-        creatorToken: r.creator_token,
-        inviteToken: r.invite_token,
-        publicUrl: siteUrl(`/r/${r.invite_token}`),
-        activity: r.activity,
-        time: r.final_time ?? r.starts_at,
-        location: r.final_location ?? r.location,
-        status: r.status as RallyStatus,
-        nextAction,
-        archivedAt: null,
-        responseCount: r.responses[0]?.count ?? 0,
-        section: past ? "past" : needsYou ? "needs_you" : "active",
-      });
-    }
-    if (!data || data.length < 100) return { rallies };
+  const { data, error } = await db
+    .rpc("rally_page", {
+      p_owner: userId,
+      ...(cursor ? { p_after: cursor } : {}),
+    })
+    .select(
+      "id, activity, invite_token, final_time, starts_at, final_location, location, status, next_action, created_at, responses(count)",
+    )
+    .order("created_at", { ascending: false })
+    .order("id");
+  check(error);
+  for (const r of (data ?? []).slice(0, 100)) {
+    const nextAction = r.next_action as NextAction;
+    const past = r.status === "cancelled" || r.status === "completed";
+    const needsYou =
+      r.status === "draft" ||
+      ["choose_time", "choose_location", "finalize"].includes(nextAction);
+    rallies.push({
+      id: r.id,
+      inviteToken: r.invite_token,
+      publicUrl: siteUrl(`/r/${r.invite_token}`),
+      activity: r.activity,
+      time: r.final_time ?? r.starts_at,
+      location: r.final_location ?? r.location,
+      status: r.status as RallyStatus,
+      nextAction,
+      archivedAt: null,
+      responseCount: r.responses[0]?.count ?? 0,
+      section: past ? "past" : needsYou ? "needs_you" : "active",
+    });
   }
+  return {
+    rallies,
+    nextCursor: data && data.length > 100 ? rallies[99]!.id : null,
+  };
 }

@@ -20,10 +20,10 @@ npm run test:runtime
 The tests cover server session verification, the organizer JSON API, transactional
 creation/management/replies, account/capability authorization, publication privacy,
 five lifecycle states, separate next actions, and account sections. Database tests
-apply all five migrations to embedded Postgres and verify service-only grants.
+apply all migrations to embedded Postgres and verify service-only grants.
 They also cover the shared Google quota, failed reservations, upstream failures,
 and no retries. Image tests cover authentication, lifecycle mapping, unpublished
-draft privacy, caching, and fallback. Deno renders real 1200×630 PNGs with the
+draft privacy, no-store responses, and fallback. Deno renders real 1200×630 PNGs with the
 bundled fonts for Open, Confirmed, Cancelled, and Completed.
 
 Embedded Postgres serializes work through one connection. It cannot establish

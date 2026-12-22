@@ -224,7 +224,7 @@ export function rallyPreview(rally: RallyView | null | undefined): {
     : rally.timeMode === "poll" && rally.candidates.length > 0
       ? `${rally.candidates.length} times to pick from`
       : "Time TBD";
-  const where = rally.finalLocation ?? rally.location ?? "Place TBD";
+  const where = "Open Rally for details";
   return {
     title: `${rally.activity} · ${when}`,
     description: `${where} — ${rally.status === "confirmed" ? "the plan is confirmed." : rally.status === "cancelled" ? "this plan was cancelled." : rally.status === "completed" ? "this event has passed." : "Tap to vote!"}`,

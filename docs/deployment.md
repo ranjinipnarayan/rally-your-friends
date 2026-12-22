@@ -22,25 +22,27 @@ npx supabase db push --dry-run
 npx supabase db push
 ```
 
-For a fresh project, the dry-run includes six migrations: the three application
-migrations, the Places budget, `20260908232741_rally_lifecycle.sql`, and
-`20260909193502_rally_deletion.sql`. Apply the deletion migration before deploying
-the Pages version that exposes deletion and deleted-link pages. It adds the
-service-only link records and an atomic, ownership-checked deletion RPC. For an
-existing project, it should list only unapplied migrations. Apply the lifecycle
-migration once **before** deploying this version of Pages and the image renderer.
-It preserves existing data, replaces the older status values, and adds publication,
-confirmation, archiving, and recommended-action fields plus transactional RPCs.
-The local
-`project_id = "rally"` is a development label, not a hosted project reference.
+Apply pending migrations in order through `20261222120000_safety.sql` before
+deploying the new Pages build. Review the dry run and take a backup. Existing
+Rallies and replies stay intact. The migration hashes deleted-link identifiers
+and expires records older than 30 days. Account deletion now requires explicit
+removal of all owned Rallies first. Review existing unowned records separately.
+The migration cannot distinguish a historical orphan from a real guest.
 
-The six application tables remain protected by RLS. `private.places_request_budget`
-is not exposed through the API. Table access and the lifecycle/quota RPCs are
-server-only: their grants allow `service_role`, with no public RLS policies that
-let clients bypass the website's verified-session and ownership checks. Native
-clients use the website's `/api/v1` organizer API, not direct table or RPC access.
-The backend refreshes lifecycle/action state during relevant reads and writes;
-no scheduled keep-alive job is required.
+Enable Supabase Cron before migrating for hourly cleanup. With pg_cron enabled,
+verify the `rally-retention` job runs at minute 17. Without the extension, the
+first reservation in each new request bucket also clears expired entries.
+If enabling Cron later, schedule the job once as the database administrator:
+
+```sql
+select cron.schedule('rally-retention', '17 * * * *', 'select private.cleanup_rally_data()');
+```
+
+Keep the private schema out of the Data API. Only the backend service role
+can call the application RPCs. The new page RPC returns the owner's records
+and a lookahead row. Coordinate iOS cursor support before enabling large lists.
+Only Cloudflare should set CF-Connecting-IP. Missing headers share one bucket.
+Review write and read quotas in the migration against normal traffic.
 
 To regenerate public schema types after future migrations:
 
@@ -77,8 +79,10 @@ the function's `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` automatically.
 
 Put the identical `OG_RENDER_SECRET` in Cloudflare Pages runtime secrets. The
 public `/api/public/og/:inviteToken` route proxies to this function and never exposes
-the secret. It caches successful PNGs with Cloudflare's Cache API and HTTP cache
-headers for five minutes. Invalid/missing rallies and rendering failures redirect
+the secret. Deploy the renderer and Pages together. Both send no-store and
+omit addresses from images. Remove any CDN cache override for invite pages
+and images and purge earlier previews at rollout. Third parties can retain
+previously downloaded content. Missing plans and rendering failures redirect
 to the static Rally image with `Cache-Control: no-store`. Unpublished drafts,
 including cancelled drafts, do not receive public personalized images. Public
 images follow the shared lifecycle and keep the original question while Open.
@@ -95,7 +99,7 @@ Configure it as `GOOGLE_MAPS_API_KEY` in Pages runtime secrets. Do not use brows
 referrer restrictions for a server-side key or enable unrelated Maps APIs.
 
 The current Autocomplete Requests SKU includes 10,000 free requests per month.
-Calendar exports use Text Search Pro to resolve one unambiguous venue to its
+Opt-in calendar lookups use Text Search Pro to resolve one unambiguous venue to its
 address and coordinates (5,000 free requests per month). Autocomplete and calendar
 lookups share a limit of 150 outbound attempts per UTC day, including failures,
 across all deployments using the same database: at most 4,650 in a 31-day month.
@@ -148,16 +152,20 @@ verification rate limits. The website also accepts “I already have a code”
 without sending another email. Both methods consume the same one-time credential.
 See [email templates](https://supabase.com/docs/guides/auth/auth-email-templates).
 
-Set Supabase's **Site URL**
-to `https://rally-your-friends.com`. Allow redirects for
-`https://rally-your-friends.com/**`, `https://www.rally-your-friends.com/**`,
-`https://rally-your-friends.pages.dev/**`, `http://localhost:3000/**`, and
-`http://localhost:8788/**`. Add only preview URLs you actually use; avoid wildcards
-covering every Pages project. Existing code redirects users back to the same
-page where they requested sign-in.
+Set the production **Site URL** and VITE_SITE_URL to
+`https://rally-your-friends.com`. In Supabase Authentication → URL Configuration
+allow exactly these two redirect destinations:
 
-Also allow the exact native callback `com.example.RallyMessages://auth/callback`.
-It is configured in the hosted project; preserve the existing web redirects.
+- `https://rally-your-friends.com/login`
+- `com.example.RallyMessages://auth/callback`
+
+Remove wildcard, localhost and preview redirects from production. Canonicalize
+www to the apex before sign-in so guest cookies stay on one host. Use a
+separate Supabase project for previews, and the local Auth settings in
+`supabase/config.toml` for development. Check both flows after rollout.
+An email returns to the fixed login page. Only a Rally UUID can be restored
+locally for 15 minutes. Saving after sign-in requires explicit confirmation.
+
 The API contract and work required in the separate iOS projects are documented in
 [native-integration.md](native-integration.md).
 

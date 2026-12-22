@@ -68,6 +68,14 @@ describe("fresh database migrations", () => {
         await expect(
           db.query("SELECT * FROM private.places_request_budget"),
         ).rejects.toThrow(/permission denied/);
+        await expect(
+          db.query(
+            "SELECT public.reserve_rally_request('guest', repeat('a',64))",
+          ),
+        ).rejects.toThrow(/permission denied/);
+        await expect(
+          db.query("SELECT * FROM public.rally_page(null)"),
+        ).rejects.toThrow(/permission denied/);
         await expect(db.query("SELECT * FROM public.rallies")).rejects.toThrow(
           /permission denied/,
         );
@@ -93,4 +101,33 @@ describe("fresh database migrations", () => {
       await db.exec("RESET ROLE");
     }
   });
+});
+
+it("persists separate hourly quotas and expires old counters and tombstones", async () => {
+  const reserve = async (bucket: string) =>
+    (
+      await db.query<{ ok: boolean }>(
+        "select public.reserve_rally_request($1,repeat('a',64)) as ok",
+        [bucket],
+      )
+    ).rows[0]!.ok;
+  await db.exec("set role service_role");
+  try {
+    for (let n = 0; n < 10; n++) expect(await reserve("guest")).toBe(true);
+    expect(await reserve("guest")).toBe(false);
+    expect(await reserve("reply")).toBe(true);
+    expect(await reserve("unknown")).toBe(false);
+    await db.exec(`update private.request_windows set starts=now()-interval '4 hours';
+      insert into public.deleted_rallies values ('old','former',now()-interval '31 days'),('recent','last',now());
+      select private.cleanup_rally_data();`);
+    expect(
+      (await db.query("select * from private.request_windows")).rows,
+    ).toHaveLength(0);
+    expect(
+      (await db.query("select * from public.deleted_rallies")).rows,
+    ).toHaveLength(1);
+    expect(await reserve("guest")).toBe(true);
+  } finally {
+    await db.exec("reset role");
+  }
 });

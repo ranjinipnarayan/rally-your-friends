@@ -9,6 +9,8 @@ const service = vi.hoisted(() => ({
   organizerView: vi.fn(),
   saveToAccount: vi.fn(),
 }));
+const quota = vi.hoisted(() => ({ reserve: vi.fn() }));
+vi.mock("../src/lib/limits.server", () => quota);
 const auth = vi.hoisted(() => ({ requestUser: vi.fn() }));
 vi.mock("../src/lib/rally.server", () => service);
 vi.mock("../src/integrations/supabase/session.server", () => auth);
@@ -310,8 +312,13 @@ describe("guest API", () => {
       (await handleApi(request(`/rallies/${id}/claim`, "POST"))).status,
     ).toBe(401);
   });
-  it("limits anonymous creation before calling the database", async () => {
+  it("honors persistent quota refusals before creating", async () => {
     service.createPlan.mockResolvedValue({ id });
+    let permitted = 10;
+    quota.reserve.mockImplementation(async (_request, bucket) => {
+      expect(bucket).toBe("guest");
+      if (permitted-- <= 0) throw new RallyError("rate_limited", "Wait", 429);
+    });
     for (let i = 0; i < 10; i++)
       expect(
         (
@@ -329,4 +336,18 @@ describe("guest API", () => {
     ).toBe(429);
     expect(service.createPlan).toHaveBeenCalledTimes(10);
   });
+});
+
+it("validates cursors before reads and uses only the signed-in owner", async () => {
+  expect((await handleApi(request("/rallies?cursor=bad"))).status).toBe(400);
+  expect(service.listPlans).not.toHaveBeenCalled();
+  expect((await handleApi(request("/rallies?cursor=" + id))).status).toBe(200);
+  expect(service.listPlans).toHaveBeenCalledWith("organizer", id);
+});
+
+it("protects legacy full-list clients from partial reconciliation", async () => {
+  service.listPlans.mockResolvedValue({ rallies: [], nextCursor: id });
+  expect((await handleApi(request("/rallies"))).status).toBe(409);
+  const page = await handleApi(request("/rallies?cursor="));
+  expect(await page.json()).toMatchObject({ nextCursor: id });
 });

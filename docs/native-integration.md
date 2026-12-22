@@ -177,17 +177,14 @@ Safari navigation may stay in Safari according to the user's browsing intent.
 [Apple's Universal Links documentation](https://developer.apple.com/documentation/Xcode/allowing-apps-and-websites-to-link-to-your-content)
 describes this behavior.
 
-The native team must add `applinks:rally-your-friends.com` and
-`applinks:www.rally-your-friends.com` to the containing app's Associated Domains
-entitlement and implement `NSUserActivityTypeBrowsingWeb` routing for `/m/:token`.
-These changes are not present in the previously reviewed native commit `a14f9e9`.
-Validate the HTTPS host/path and token, require sign-in, decode `creatorToken`
-from the authenticated `GET /rallies` list, and open the matching Rally by ID.
-The token never bypasses account ownership. If the link is not in that account,
-offer its website URL with `?web=1`, which is excluded from app routing and shows
-the web management or deleted-link page. Do not log or insert management tokens
-into Messages. Test app-installed, app-absent, logged-out, deleted, and
-wrong-account links on a signed device.
+New web management paths use `/m/<uuid>`. A UUID alone grants no access.
+For owned plans, load the UUID with an authenticated detail request.
+Guest browser access requires a host-only HttpOnly cookie with a 90-day
+lifetime. Return browser guests and legacy bookmarks to the original web
+page with `?web=1`. Never forward private credentials to Messages.
+Use the paginated API described in [api.md](api.md). Request the first
+account page with an empty cursor and finish all pages before reconciling
+cached data. Existing clients should be updated before launch.
 
 Add a confirmed Delete action using `DELETE /rallies/:id`; accept an empty `204`
 response and remove the row from all lists. Draft creation is no longer supported;

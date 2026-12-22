@@ -124,7 +124,7 @@ export async function handleImage(
         (row.time_mode === "poll" && count > 0
           ? `${count} times to pick from`
           : "Time TBD"),
-      where: where || "Place TBD",
+      where: where ? "Open Rally for location" : "Place TBD",
       status: row.status,
       responsesOpen:
         row.status === "open" &&

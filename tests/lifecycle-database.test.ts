@@ -1,4 +1,5 @@
 import { PGlite } from "@electric-sql/pglite";
+import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -839,11 +840,18 @@ describe("Rally deletion", () => {
       (
         await db.query(
           "SELECT invite_token, creator_token FROM public.deleted_rallies WHERE invite_token = $1",
-          [rally.invite_token],
+          [createHash("sha256").update(rally.invite_token).digest("hex")],
         )
       ).rows,
     ).toEqual([
-      { invite_token: rally.invite_token, creator_token: rally.creator_token },
+      {
+        invite_token: createHash("sha256")
+          .update(rally.invite_token)
+          .digest("hex"),
+        creator_token: createHash("sha256")
+          .update(rally.creator_token)
+          .digest("hex"),
+      },
     ]);
     await expect(respond(rally)).rejects.toThrow();
   });
@@ -898,4 +906,78 @@ describe("Rally timezone persistence", () => {
       "valid timezone",
     );
   });
+});
+
+it("blocks orphaning a claimed plan and scopes paged reads to its owner", async () => {
+  const owner = randomUUID();
+  await db.exec("reset role");
+  try {
+    await db.query("insert into auth.users values ($1)", [owner]);
+    const saved = await create({}, owner);
+    await expect(
+      db.query("delete from auth.users where id=$1", [owner]),
+    ).rejects.toThrow(/foreign key/);
+    await db.exec("set role service_role");
+    const page = await db.query<Rally>("select * from public.rally_page($1)", [
+      owner,
+    ]);
+    expect(page.rows.map((row) => row.id)).toEqual([saved.id]);
+    expect(page.rows[0]?.user_id).toBe(owner);
+    await expect(
+      db.query("select * from public.rally_page($1,$2)", [
+        otherOrganizer,
+        saved.id,
+      ]),
+    ).rejects.toThrow(/Refresh/);
+    await expect(
+      manage(saved, { action: "confirm" }, null, saved.creator_token),
+    ).rejects.toThrow();
+  } finally {
+    await db.exec("set role service_role");
+  }
+});
+
+it("limits new replies but preserves existing replies at capacity", async () => {
+  const plan = await create();
+  await db.query(
+    "insert into public.responses(rally_id,name,consensus) select $1,'Friend '||n,'yes' from generate_series(1,500) n",
+    [plan.id],
+  );
+  await expect(respond(plan)).rejects.toThrow(/500 response/);
+  expect(
+    (
+      await db.query("select id from public.responses where rally_id=$1", [
+        plan.id,
+      ])
+    ).rows,
+  ).toHaveLength(500);
+});
+
+it("bounds the owner page even with identical timestamps and keeps page boundaries stable", async () => {
+  const owner = randomUUID();
+  await db.exec("reset role");
+  try {
+    await db.query("insert into auth.users values ($1)", [owner]);
+    await db.query(
+      `insert into public.rallies(activity,time_mode,starts_at,location_mode,status,user_id,invite_token,creator_token,expires_at)
+    select 'Walk','specific',$2,'open','open',$1,replace(gen_random_uuid()::text,'-',''),replace(gen_random_uuid()::text,'-',''),$2 from generate_series(1,103)`,
+      [owner, future],
+    );
+    await db.exec("set role service_role");
+    const page = await db.query<Rally>("select * from public.rally_page($1)", [
+      owner,
+    ]);
+    expect(page.rows).toHaveLength(101);
+    const tail = await db.query<Rally>(
+      "select * from public.rally_page($1,$2)",
+      [owner, page.rows[99]!.id],
+    );
+    expect(tail.rows).toHaveLength(3);
+    expect(tail.rows[0]?.id).toBe(page.rows[100]?.id);
+    expect(
+      new Set([...page.rows, ...tail.rows].map((row) => row.id)).size,
+    ).toBe(103);
+  } finally {
+    await db.exec("set role service_role");
+  }
 });

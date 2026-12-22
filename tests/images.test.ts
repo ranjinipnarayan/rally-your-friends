@@ -30,19 +30,23 @@ const row: ImageRally = {
 afterEach(() => vi.restoreAllMocks());
 
 describe("Pages image proxy", () => {
-  it("serves cache hits without another renderer invocation", async () => {
-    const fetcher = vi.fn();
-    const cache = { match: vi.fn(async () => new Response(png)), put: vi.fn() };
-    const response = await proxyOgImage(request, token, {
+  it("checks again after deletion and never serves a stale preview", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(png, { headers: { "Content-Type": "image/png" } }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+    const options = {
       supabaseUrl: "https://project.supabase.co",
       secret: "secret",
       fetcher,
-      cache,
-    });
-    expect(response.status).toBe(200);
-    expect(fetcher).not.toHaveBeenCalled();
+    };
+    expect((await proxyOgImage(request, token, options)).status).toBe(200);
+    expect((await proxyOgImage(request, token, options)).status).toBe(302);
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
-  it("forwards only the invite token and server secret, and caches PNG responses", async () => {
+  it("forwards only the invite token and server secret, without caching PNG responses", async () => {
     const fetcher = vi.fn(
       async () =>
         new Response(png, {
@@ -64,7 +68,7 @@ describe("Pages image proxy", () => {
     expect(options.redirect).toBe("manual");
     expect(options.headers).toEqual({ "X-Rally-Render-Secret": "secret" });
     expect(result.status).toBe(200);
-    expect(result.headers.get("cache-control")).toContain("max-age=300");
+    expect(result.headers.get("cache-control")).toBe("no-store");
     expect(result.headers.has("X-Private")).toBe(false);
     expect(new Uint8Array(await result.arrayBuffer())).toEqual(png);
   });
@@ -156,7 +160,7 @@ describe("renderer authentication and data boundaries", () => {
     expect(render).toHaveBeenLastCalledWith({
       activity: "Dinner",
       when: "2 times to pick from",
-      where: "Cafe",
+      where: "Open Rally for location",
       status: "open",
       responsesOpen: true,
     });
@@ -168,7 +172,7 @@ describe("renderer authentication and data boundaries", () => {
     await handleImage(edgeRequest(), { secret: "secret", load, render });
     expect(render).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        where: "Park",
+        where: "Open Rally for location",
         status: "confirmed",
         responsesOpen: false,
       }),
@@ -266,7 +270,7 @@ describe("renderer authentication and data boundaries", () => {
     });
     expect(render).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        where: "Chosen park",
+        where: "Open Rally for location",
         status: "confirmed",
       }),
     );

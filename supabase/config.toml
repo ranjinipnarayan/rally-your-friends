@@ -1,5 +1,10 @@
 project_id = "rally"
 
+# Local development only. Production callbacks are configured separately.
+[auth]
+site_url = "http://localhost:3000"
+additional_redirect_urls = ["http://localhost:3000/login", "http://localhost:8788/login", "com.example.RallyMessages://auth/callback"]
+
 [functions.og-image]
 # The handler checks a shared secret before accessing data or rendering.
 verify_jwt = false

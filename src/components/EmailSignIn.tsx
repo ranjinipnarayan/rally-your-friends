@@ -1,4 +1,6 @@
 import { useServerFn } from "@tanstack/react-start";
+import { rememberReturn } from "@/lib/login-return";
+import { siteUrl } from "@/lib/site-url";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
@@ -41,10 +43,11 @@ export function EmailSignIn({
       const { error: err } = await supabase.auth.signInWithOtp({
         email: check.email,
         options: {
-          emailRedirectTo: `${window.location.origin}${returnTo}`,
+          emailRedirectTo: siteUrl("/login"),
         },
       });
       if (err) throw err;
+      rememberReturn(returnTo);
       setEmail(check.email);
       setCode("");
       setSent(true);
@@ -68,6 +71,7 @@ export function EmailSignIn({
       });
       if (err) throw err;
       setCode("");
+      rememberReturn("");
       // Keep in-progress forms mounted when signing in on their own page.
       if (window.location.pathname !== returnTo) {
         await navigate({ to: returnTo });

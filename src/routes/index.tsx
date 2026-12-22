@@ -98,7 +98,7 @@ function CreateRallyPage() {
       const result = await create({ data });
       navigate({
         to: "/m/$creatorToken",
-        params: { creatorToken: result.creatorToken },
+        params: { creatorToken: result.id },
         search: { created: true },
       });
     } catch (err) {

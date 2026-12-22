@@ -60,7 +60,7 @@ export async function renderCard(card: OgCardData): Promise<Response> {
   return new Response(await rendered.arrayBuffer(), {
     headers: {
       "Content-Type": "image/png",
-      "Cache-Control": "public, max-age=300, s-maxage=300",
+      "Cache-Control": "no-store",
     },
   });
 }

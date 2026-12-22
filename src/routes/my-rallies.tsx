@@ -41,6 +41,10 @@ function MyRalliesPage() {
   const load = useServerFn(listMyRallies);
   const [rallies, setRallies] = useState<SavedRally[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pages, setPages] = useState<string[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const cursor = pages.at(-1);
+  useEffect(() => setPages([]), [email, signedIn]);
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
@@ -54,9 +58,10 @@ function MyRalliesPage() {
       if (pending) return;
       pending = true;
       try {
-        const res = await load();
+        const res = await load({ data: { cursor } });
         if (active) {
           setRallies(res.rallies);
+          setNext(res.nextCursor);
           setError(null);
         }
       } catch (err) {
@@ -81,7 +86,7 @@ function MyRalliesPage() {
       window.removeEventListener("focus", refreshVisible);
       document.removeEventListener("visibilitychange", refreshVisible);
     };
-  }, [signedIn, email, sessionLoading, load, revision]);
+  }, [signedIn, email, sessionLoading, load, revision, cursor]);
 
   return (
     <main className="rally-page mx-auto max-w-md px-4 py-6">
@@ -115,6 +120,18 @@ function MyRalliesPage() {
               </button>
             </div>
           )}
+          <nav className="flex gap-4 mt-3" aria-label="Rally pages">
+            {cursor && (
+              <button onClick={() => setPages((p) => p.slice(0, -1))}>
+                Previous rallies
+              </button>
+            )}
+            {rallies && next && (
+              <button onClick={() => setPages((p) => [...p, next])}>
+                Next rallies
+              </button>
+            )}
+          </nav>
           {rallies === null && !error ? (
             <p className="mt-3 text-sm text-muted-foreground">Loading…</p>
           ) : (
@@ -145,7 +162,7 @@ function MyRalliesPage() {
                         <li key={rally.id} className="border border-border">
                           <Link
                             to="/m/$creatorToken"
-                            params={{ creatorToken: rally.creatorToken }}
+                            params={{ creatorToken: rally.id }}
                             search={{ created: undefined }}
                             className="block p-3 text-sm"
                           >

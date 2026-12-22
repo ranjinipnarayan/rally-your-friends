@@ -290,6 +290,20 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      rally_page: {
+        Args: { p_owner: string; p_after?: string };
+        Returns: Database["public"]["Tables"]["rallies"]["Row"][];
+        SetofOptions: {
+          from: "*";
+          to: "rallies";
+          isOneToOne: false;
+          isSetofReturn: true;
+        };
+      };
+      reserve_rally_request: {
+        Args: { p_bucket: string; p_subject: string };
+        Returns: boolean;
+      };
       create_rally: {
         Args: {
           p_creator_token: string;

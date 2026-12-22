@@ -7,7 +7,7 @@ export async function proxyOgImage(
     supabaseUrl: string | undefined;
     secret: string | undefined;
     fetcher?: typeof fetch;
-    cache?: Pick<Cache, "match" | "put"> | undefined;
+    reserve?: () => Promise<void>;
   },
 ): Promise<Response> {
   const fallback = () =>
@@ -20,18 +20,8 @@ export async function proxyOgImage(
     });
   if (!TOKEN_RE.test(token) || !options.supabaseUrl || !options.secret)
     return fallback();
-  const cacheUrl = new URL(`/api/public/og/${token}`, request.url);
-  const version = new URL(request.url).searchParams.get("v");
-  if (version && /^[a-zA-Z0-9]{1,16}$/.test(version))
-    cacheUrl.searchParams.set("v", version);
-  const cacheKey = new Request(cacheUrl);
   try {
-    const cached = await options.cache?.match(cacheKey);
-    if (cached) return cached;
-  } catch {
-    /* A cache outage must not prevent rendering. */
-  }
-  try {
+    await options.reserve?.();
     // Only the validated token is forwarded. No caller-supplied URL or headers.
     const endpoint = new URL(
       `${options.supabaseUrl.replace(/\/$/, "")}/functions/v1/og-image`,
@@ -55,23 +45,13 @@ export async function proxyOgImage(
     const result = new Response(png, {
       headers: {
         "Content-Type": "image/png",
-        "Cache-Control": "public, max-age=300, s-maxage=300",
+        "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
       },
     });
-    try {
-      await options.cache?.put(cacheKey, result.clone());
-    } catch {
-      /* Serve uncached. */
-    }
     return result;
-  } catch (error) {
-    console.error("Share image renderer unavailable", {
-      name: error instanceof Error ? error.name : "UnknownError",
-      message: error instanceof Error
-        ? error.message.replace(/https?:\/\/\S+/g, "[url]")
-        : "Unknown error",
-    });
+  } catch {
+    console.error("Share image renderer unavailable");
     return fallback();
   }
 }

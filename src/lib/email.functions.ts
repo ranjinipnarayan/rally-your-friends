@@ -68,8 +68,13 @@ export const validateEmail = createServerFn({ method: "POST" })
     if (!domain || DISPOSABLE_DOMAINS.has(domain)) {
       return { ok: false as const, error: "Please use a real email address." };
     }
+    const { limitWeb } = await import("./web-limits.server");
+    await limitWeb("email");
     if (!(await domainAcceptsMail(domain))) {
-      return { ok: false as const, error: "That email address can't receive mail." };
+      return {
+        ok: false as const,
+        error: "That email address can't receive mail.",
+      };
     }
     return { ok: true as const, email };
   });

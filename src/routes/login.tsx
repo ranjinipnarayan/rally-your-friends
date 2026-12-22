@@ -1,5 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 
+import { useEffect } from "react";
+import { consumeReturn } from "@/lib/login-return";
 import { EmailSignIn } from "@/components/EmailSignIn";
 import { useSession } from "@/hooks/useSession";
 
@@ -25,6 +27,9 @@ export const Route = createFileRoute("/login")({
 
 function LoginPage() {
   const { signedIn, email } = useSession();
+  useEffect(() => {
+    if (signedIn) window.location.replace(consumeReturn());
+  }, [signedIn]);
 
   return (
     <main className="rally-page mx-auto max-w-md px-4 py-6">

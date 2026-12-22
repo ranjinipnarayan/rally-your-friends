@@ -15,6 +15,7 @@ export function CalendarButton({
   className?: string;
 }) {
   const resolve = useServerFn(resolveCalendarPlace);
+  const [useGoogle, setUseGoogle] = useState(false);
   const [busy, setBusy] = useState(false);
   const [choices, setChoices] = useState<CalendarPlace[]>([]);
   async function download() {
@@ -23,7 +24,7 @@ export function CalendarButton({
     let place: CalendarPlace | null = null;
     try {
       const location = (rally.finalLocation ?? rally.location ?? "").trim();
-      if (location.length >= 3) {
+      if (useGoogle && location.length >= 3) {
         const result = await resolve({ data: { query: location } });
         if (Array.isArray(result)) {
           setChoices(result);
@@ -40,6 +41,17 @@ export function CalendarButton({
   }
   return (
     <>
+      {(rally.finalLocation ?? rally.location)?.trim() && (
+        <label className="flex items-start gap-2 text-xs text-muted-foreground">
+          <input
+            type="checkbox"
+            checked={useGoogle}
+            onChange={(e) => setUseGoogle(e.target.checked)}
+            disabled={busy}
+          />
+          Send the location to Google to find a calendar map pin
+        </label>
+      )}
       <button
         type="button"
         disabled={busy}

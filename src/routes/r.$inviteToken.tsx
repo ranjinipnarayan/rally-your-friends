@@ -33,8 +33,8 @@ export const Route = createFileRoute("/r/$inviteToken")({
       return { rally: null, responseCount: 0, deleted: false };
     }
   },
-  staleTime: 30_000,
-  gcTime: 5 * 60_000,
+  staleTime: 0,
+  gcTime: 0,
 
   head: ({ loaderData, params }) => {
     const rally = loaderData?.rally ?? null;

@@ -1,3 +1,4 @@
+import { importBookmark } from "@/lib/rally.functions";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -55,7 +56,12 @@ export const Route = createFileRoute("/m/$creatorToken")({
 
 function CreatorPage() {
   const navigate = useNavigate();
-  const { creatorToken } = Route.useParams();
+  const { creatorToken: id } = Route.useParams();
+  const exchange = useServerFn(importBookmark);
+  const [pages, setPages] = useState<string[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const cursor = pages.at(-1);
+  useEffect(() => setPages([]), [id]);
   const { signedIn, email, loading: sessionLoading } = useSession();
 
   const load = useServerFn(getCreatorView);
@@ -79,7 +85,31 @@ function CreatorPage() {
     const request = ++requestNumber.current;
     let view;
     try {
-      view = await load({ data: { creatorToken } });
+      if (/^[a-z0-9]{16,64}$/.test(id)) {
+        const uuid = await exchange({ data: id });
+        if (request !== requestNumber.current) return;
+        if (!uuid) {
+          setLoading(false);
+          return;
+        }
+        try {
+          localStorage.removeItem("rally-save-" + id);
+        } catch {
+          /* optional legacy cleanup */
+        }
+        await navigate({
+          to: "/m/$creatorToken",
+          params: { creatorToken: uuid },
+          search: { created: undefined },
+          replace: true,
+        });
+        return;
+      }
+      if (!/^[a-f0-9-]{36}$/i.test(id)) {
+        setLoading(false);
+        return;
+      }
+      view = await load({ data: { id, cursor } });
     } catch (err) {
       if (request !== requestNumber.current) return;
       throw err;
@@ -88,6 +118,7 @@ function CreatorPage() {
     setRally(view.rally);
     setDeleted("deleted" in view && !!view.deleted);
     setResponses(view.responses);
+    setNext(view.nextCursor);
     if (view.rally) {
       setActivity(view.rally.activity);
       const time = view.rally.finalTime ?? view.rally.startsAt;
@@ -96,7 +127,7 @@ function CreatorPage() {
     }
     setError(null);
     setLoading(false);
-  }, [creatorToken, load]);
+  }, [id, load, cursor, exchange, navigate]);
 
   useEffect(() => {
     if (sessionLoading) return;
@@ -140,11 +171,6 @@ function CreatorPage() {
   }, [refresh, editing, busy, sessionLoading]);
 
   const inviteUrl = rally?.publicUrl ?? "";
-  const creatorUrl =
-    typeof window !== "undefined"
-      ? (window.location.href.split("?")[0] ?? "")
-      : "";
-
   async function copy(value: string, label: string) {
     try {
       await navigator.clipboard.writeText(value);
@@ -173,7 +199,7 @@ function CreatorPage() {
     setBusy(true);
     setError(null);
     try {
-      await update({ data: { creatorToken, action: "save", ...payload } });
+      await update({ data: { id, action: "save", ...payload } });
       await refresh();
       return true;
     } catch (err) {
@@ -210,7 +236,7 @@ function CreatorPage() {
         {error && !signedIn && (
           <div className="mt-4">
             <EmailSignIn
-              returnTo={`/m/${creatorToken}`}
+              returnTo={`/m/${id}`}
               buttonLabel="Send sign-in email"
             />
           </div>
@@ -406,31 +432,30 @@ function CreatorPage() {
             </>
           )}
 
-          <details className="text-sm">
-            <summary>Private management link</summary>
-            <a
-              href={creatorUrl}
-              className="mt-1 block break-all text-xs text-muted-foreground underline"
-            >
-              {creatorUrl}
-            </a>
-            <button
-              type="button"
-              onClick={() => copy(creatorUrl, "creator")}
-              className="mt-1 border border-border px-3 py-2 text-sm"
-            >
-              {copied === "creator" ? "Copied" : "Copy management link"}
-            </button>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Share this with your cohosts.
-            </p>
-          </details>
+          <p className="text-sm">
+            Bookmark this page to return. Guest access lasts up to 90 days in
+            this browser and ends if cookies are cleared. Save to your account
+            for lasting access.
+          </p>
         </section>
 
         <section className="mt-6">
           <h2 className="text-base font-semibold">
-            Responses ({responses.length})
+            Responses ({responses.length}
+            {next || cursor ? " on this page" : ""})
           </h2>
+          <nav className="flex gap-4" aria-label="Response pages">
+            {cursor && (
+              <button onClick={() => setPages((p) => p.slice(0, -1))}>
+                Previous responses
+              </button>
+            )}
+            {next && (
+              <button onClick={() => setPages((p) => [...p, next])}>
+                Next responses
+              </button>
+            )}
+          </nav>
           {responses.length === 0 ? (
             <p className="mt-1 text-sm text-muted-foreground">
               No responses yet.
@@ -539,7 +564,7 @@ function CreatorPage() {
           )}
         </section>
 
-        {isPoll && (
+        {isPoll && !cursor && !next && (
           <section className="mt-6">
             <h2 className="text-base font-semibold">Leading time</h2>
             <div className="flex items-center justify-between gap-2">
@@ -668,7 +693,7 @@ function CreatorPage() {
             setBusy(true);
             setError(null);
             try {
-              await remove({ data: { creatorToken } });
+              await remove({ data: { id } });
               ++requestNumber.current;
               await navigate({ to: signedIn ? "/my-rallies" : "/" });
             } catch (err) {
@@ -686,7 +711,7 @@ function CreatorPage() {
           Delete Rally
         </button>
       </div>
-      <SaveRallySection creatorToken={creatorToken} />
+      <SaveRallySection id={id} />
     </Shell>
   );
 }
